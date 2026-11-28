@@ -21,7 +21,10 @@ if [ "$target" = ios ]; then
 	out=$T/build-ios
 	sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 	cross=$T/ios16.cross
-	flags="'-target', 'arm64-apple-ios16.0', '-isysroot', '$sdk', '-fstack-protector-strong'"
+	# Mesa's cross-build does not infer these Darwin/ARM64 properties from the
+	# iPhoneOS SDK. Keep dladdr visible and select the format table for the
+	# little-endian target explicitly.
+	flags="'-target', 'arm64-apple-ios16.0', '-isysroot', '$sdk', '-fstack-protector-strong', '-D_DARWIN_C_SOURCE', '-DUTIL_ARCH_LITTLE_ENDIAN=1'"
 	cat > "$cross" <<EOF
 [binaries]
 c = '$(xcrun --sdk iphoneos --find clang)'
