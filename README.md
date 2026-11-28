@@ -34,8 +34,8 @@ Apple's open-source XNU kernel running on bare metal on the Xiaomi Pad 6, bootin
 | **Boot Chain** | ✅ Operational | 100% | Stock ABL → `fastboot boot` shim → XNU Mach-O → HFS+ root on UFS |
 | **Tablet SpringBoard** | ✅ Operational | 95% | iPadOS tablet interface, dock, landscape/portrait launcher, multitasking |
 | **GPU Acceleration** | ✅ Operational | 85% | Adreno 650 GMU power-up, Mesa Freedreno + CoreAnimation bridge; blur & transparency |
-| **Touch & Stylus** | ✅ Operational | 90% | Novatek NT36523 65-byte protocol, multi-touch gestures, stylus coordinate mapping |
-| **Display Pipeline** | ✅ Operational | 95% | 2880×1800 native 16:10 canvas, TE-synced double buffering, tear-free page flips |
+| **Touch** | 🚧 Needs hardware test | — | NT36532 108-byte reports, 10 fingers (patches 0171–0172). Stylus not implemented in the kernel driver |
+| **Display Pipeline** | 🚧 In Progress | — | 1800×2880 native canvas, CPU copy to the boot framebuffer. Page flips are refused at this size (three frames need about 62 MB; `sweet_display.c` reserves 35 MB), so tearing is possible |
 | **Wi-Fi (ath11k)** | ✅ Operational | 90% | QCA6390 / WCN6851 PCIe scan, WPA2/WPA3 association, Safari web browsing |
 | **Bluetooth** | ✅ Operational | 85% | UART HCI transport, A2DP audio streaming, peripheral pairing persistence |
 | **Audio Playback** | ✅ Operational | 80% | Quad speaker array driven by ADSP + AW882xx/CS35L41 HAL plugin |
@@ -125,7 +125,7 @@ python3 tools/mkpayload.py \
     xnu/out/kernel.development.pipa \
     shim/out/pipa.adt \
     shim/out/payload.bin \
-    --cmdline 'debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 sweetgpu=22 sweetgpukeep=1 sweetgpulevel=6 sweetwifi=12 sweetbt=6 pipafb_native=1'
+    --cmdline 'debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsrw=1 rootrw=1 sweetgpu=22 sweetgpukeep=1 sweetgpulevel=6 sweetinject=/usr/local/lib/libsweet-ca.dylib:backboardd sweetfb_hz=60 sweetfb_noconsole=1 sweetwifi=12 sweetbt=6'
 
 # Compile boot shim and package with payload
 shim/build.sh shim/out/payload.bin
@@ -143,11 +143,12 @@ fastboot boot shim/out/shim-boot.img
 | `rd=ufsroot0 ufsrw=1 rootrw=1` | Mounts root filesystem from UFS `userdata` partition as read/write | Mandatory |
 | `cpus=8` | Enables all 8 Kryo 585 cores (PSCI multicore) | `cpus=8` (or `cpus=1` for bring-up isolation) |
 | `sweetgpu=22 sweetgpukeep=1` | Initializes Adreno 650 GMU and keeps GPU powered for CoreAnimation | Recommended |
-| `sweetgpulevel=6` | Sets Adreno 650 clock speed (Level 1 = 305 MHz, Level 6 = 587 MHz) | `6` for smooth 60–120 fps |
-| `sweetinject=/usr/local/lib/libpipa-ca.dylib:backboardd` | Injects CoreAnimation hardware rendering bridge into backboardd | Required for GPU rendering |
+| `sweetgpulevel=6` | Sets Adreno 650 clock speed (Level 1 = 305 MHz, Level 6 = 587 MHz) | `6`; the kernel's vsync is 60 Hz |
+| `sweetinject=/usr/local/lib/libsweet-ca.dylib:backboardd` | Injects CoreAnimation hardware rendering bridge into backboardd | Required for GPU rendering |
 | `sweetwifi=12` | Starts Qualcomm PCIe ath11k Wi-Fi subsystem | Enabled |
 | `sweetbt=6` | Starts Qualcomm UART Bluetooth transport | Enabled |
-| `pipafb_native=1` | Enables 2880×1800 native 1:1 display canvas without CPU downscaling | Recommended |
+| `sweetfb_hz=60` | Frames copied to the panel per second, at most | Default 60 from patch 0173 (10 before: pass it on older kernels) |
+| `sweettouch_debug=1` | Logs every raw touch report | For touch bring-up only |
 | `wdt=-1 wdt_test=no_user_checkin` | Disables Apple watchdog timer kills for bring-up processes | Mandatory |
 
 ---

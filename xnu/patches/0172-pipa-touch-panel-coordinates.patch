@@ -1,0 +1,99 @@
+diff --git a/iokit/Kernel/arm/hid/SweetHID.cpp b/iokit/Kernel/arm/hid/SweetHID.cpp
+index 5c1c224..6b69e56 100644
+--- a/iokit/Kernel/arm/hid/SweetHID.cpp
++++ b/iokit/Kernel/arm/hid/SweetHID.cpp
+@@ -369,6 +369,7 @@ protected:
+ 	virtual UInt32 getProductID() APPLE_KEXT_OVERRIDE { return 2; }
+ private:
+ 	IOLock *fLock;
++	int fPanelW, fPanelH;   /* (xnu 0172) the boot framebuffer's, as SweetFramebuffer.cpp reads it */
+ 	int fLogicalW, fLogicalH, fOffX, fOffY;
+ 	bool fFit;              /* (xnu 0150) the display scaled by 24/25 onto the panel (SweetFramebuffer.cpp) */
+ 	int fFitBand;           /* (xnu 0152) black lines above it: 31 for 2436 lines, -1 for 2502 */
+@@ -436,27 +437,42 @@ SweetHIDTouch::start(IOService *provider)
+ 	if (!fLock || !IOHIDEventService::start(provider)) {
+ 		return false;
+ 	}
++	/*
++	 * (xnu 0172) The same choice as AppleCLCD::start(): the panel's own size is the presented one, unless a panel no
++	 * larger than 1125x2436 shows the iPhone X's picture. Before, a panel of 1080x2400 was assumed here, so on a
++	 * larger one (pipa, 1800x2880) touches were clamped and landed elsewhere unless sweetfb_native=1 was given.
++	 */
++	PE_Video video;
++	bzero(&video, sizeof(video));
++	(void)PE_current_console(&video);
++	fPanelW = video.v_width ? (int)video.v_width : 1080;
++	fPanelH = video.v_height ? (int)video.v_height : 2400;
+ 	int native = 0;
+ 	PE_parse_boot_argn("sweetfb_native", &native, sizeof(native));
+-	fLogicalW = native ? 1080 : 1125;
+-	fLogicalH = native ? 2400 : 2436;
+-	/* (xnu 0152) the presented height of SweetFramebuffer.cpp's sweetfb_height, read the same way */
+-	int height = 0;
+-	if (!native && PE_parse_boot_argn("sweetfb_height", &height, sizeof(height)) && height >= 2400 && height <= 2600) {
+-		fLogicalH = height;
+-	}
+-	fOffX = (fLogicalW - 1080) / 2;
+-	fOffY = (fLogicalH - 2400) / 2;
++	fLogicalW = fPanelW;
++	fLogicalH = fPanelH;
++	if (!native && fPanelW <= 1125 && fPanelH <= 2436) {
++		fLogicalW = 1125;
++		fLogicalH = 2436;
++		/* (xnu 0152) the presented height of SweetFramebuffer.cpp's sweetfb_height, read the same way */
++		int height = 0;
++		if (PE_parse_boot_argn("sweetfb_height", &height, sizeof(height)) && height >= 2400 && height <= 2600) {
++			fLogicalH = height;
++		}
++	}
++	fOffX = (fLogicalW - fPanelW) / 2;
++	fOffY = (fLogicalH - fPanelH) / 2;
+ 	int fit = 1;
+ 	PE_parse_boot_argn("sweetfb_fit", &fit, sizeof(fit));
+-	fFit = !native && fit != 0;
+ 	/* (0152) the lines above the scaled picture, as SweetFramebuffer.cpp's fFitBand (< 0: lines of it left out) */
+ 	int scaled = fLogicalH * 24 / 25;
+-	fFitBand = (2400 - scaled - (scaled > 2400 ? 1 : 0)) / 2;
++	fFit = fit != 0 && fLogicalW != fPanelW && fLogicalW * 24 / 25 == fPanelW && scaled <= fPanelH + 8;
++	fFitBand = (fPanelH - scaled - (scaled > fPanelH ? 1 : 0)) / 2;
+ 	/* The digitizer covers the main display (backboardd maps it 1:1). */
+ 	setProperty("DisplayIntegrated", kOSBooleanTrue);
+-	setProperty("SurfaceWidth", (unsigned long long)(68 << 16), 32);	/* mm, 16.16 */
+-	setProperty("SurfaceHeight", (unsigned long long)(151 << 16), 32);
++	bool pad = fPanelW == 1800 && fPanelH == 2880;                  /* pipa: 11 inches, 309 ppi */
++	setProperty("SurfaceWidth", (unsigned long long)((pad ? 148 : 68) << 16), 32);	/* mm, 16.16 */
++	setProperty("SurfaceHeight", (unsigned long long)((pad ? 237 : 151) << 16), 32);
+ 	gSweetTouch = this;
+ 	registerService();
+ 	IOLog("SWEET HID: touch registered\n");
+@@ -473,8 +489,8 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y)
+ 	if (finger < 0 || finger >= SWEET_TOUCH_FINGERS) {
+ 		return;
+ 	}
+-	x = x < 0 ? 0 : (x > 1079 ? 1079 : x);
+-	y = y < 0 ? 0 : (y > 2399 ? 2399 : y);
++	x = x < 0 ? 0 : (x > fPanelW - 1 ? fPanelW - 1 : x);
++	y = y < 0 ? 0 : (y > fPanelH - 1 ? fPanelH - 1 : y);
+ 
+ 	IOLockLock(fLock);
+ 	bool was = fDown[finger];
+@@ -489,7 +505,7 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y)
+ 		int64_t ly = ((int64_t)y - fFitBand) * 25 / 24;
+ 
+ 		ly = ly < 0 ? 0 : ly > fLogicalH - 1 ? fLogicalH - 1 : ly;
+-		nx = (IOFixed)(((int64_t)x << 16) / 1080);
++		nx = (IOFixed)(((int64_t)x << 16) / fPanelW);
+ 		ny = (IOFixed)((ly << 16) / fLogicalH);
+ 	}
+ 	bool moved = down && (nx != fX[finger] || ny != fY[finger]);
+@@ -503,8 +519,8 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y)
+ 		sweet_cpufreq_boost(0);
+ 	}
+ 	if (!was && down) {
+-		fEdge[finger] = x < SWEET_TOUCH_EDGE_PX || x > 1079 - SWEET_TOUCH_EDGE_PX ||
+-		    y < SWEET_TOUCH_EDGE_PX || y > 2399 - SWEET_TOUCH_EDGE_PX;
++		fEdge[finger] = x < SWEET_TOUCH_EDGE_PX || x > fPanelW - 1 - SWEET_TOUCH_EDGE_PX ||
++		    y < SWEET_TOUCH_EDGE_PX || y > fPanelH - 1 - SWEET_TOUCH_EDGE_PX;
+ 	}
+ 
+ 	collection = IOHIDEvent::digitizerEvent(now, 0, kIOHIDDigitizerTransducerTypeHand, false, 0, 0, 0);

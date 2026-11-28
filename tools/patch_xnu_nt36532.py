@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """
+SUPERSEDED by xnu/patches/0171 and 0172: do not run this on a kernel built with them.
+
 Binary-patch xnu/out/kernel.development.pipa -> xnu/out/kernel.development.pipa.nop
 to support Xiaomi Pad 6 (pipa) Novatek NT36532 digitizer + 1800x2880 touch coordinates.
 """
